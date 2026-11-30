@@ -153,8 +153,7 @@ public class ContractScrollInitializer implements CommandLineRunner {
                     {"Field": "MiscRcvTrans.MiscRcvDocType.Code", "Operator": "eq", "Value": "MiscRcv003"}
                   ]
                 }
-                """, "ds_u9c_misc_rcv_l", "U9黑件杂收行", 500, 20,
-                "{\"filtersAppendMonths\": {\"Field\": \"MiscRcvTrans.DocNo\", \"Prefix\": \"Mis\", \"SinceYM\": \"{{sinceYM}}\"}}", "02:00");
+                """, "ds_u9c_misc_rcv_l", "U9黑件杂收行", 2000, 10, null, "02:05");
 
         ensureEndpointIfMissing("u9c_ship_l", "U9出货行(BF004白件出库)", """
                 {
@@ -170,10 +169,9 @@ public class ContractScrollInitializer implements CommandLineRunner {
                     {"Field": "Wh", "Operator": "eq", "Value": "1002605241220237"}
                   ]
                 }
-                """, "ds_u9c_ship_l", "U9白件出货行", 500, 20,
-                "{\"filtersAppendMonths\": {\"Field\": \"Ship.DocNo\", \"Prefix\": \"SM\", \"SinceYM\": \"{{sinceYM}}\"}}", "02:10");
+                """, "ds_u9c_ship_l", "U9白件出货行", 2000, 10, null, "02:10");
 
-        // 7 个新增合同滚动报表专用 U9 数据集
+        // 7 个新增合同滚动报表专用 U9 数据集（已按 BF003/BF004 仓库或 1104 物料族精准过滤，全部走全量替换避免单号前缀漏拉手工补单）
         upsertU9ListDataset("u9c_complete_bf004", "U9完工入库列表(BF004白件入库)", """
                 {
                   "EntityFullName": "UFIDA.U9.MO.Complete.CompleteRpt",
@@ -188,8 +186,7 @@ public class ContractScrollInitializer implements CommandLineRunner {
                     {"Field": "RcvWh.Code", "Operator": "eq", "Value": "BF004"}
                   ]
                 }
-                """, "ds_u9c_complete_bf004", "U9成品库白件入库列表", 2000, 10,
-                "{\"filtersAppendMonths\": {\"Field\": \"DocNo\", \"Prefix\": \"GC-\", \"SinceYM\": \"{{sinceYM}}\"}}", "02:15");
+                """, "ds_u9c_complete_bf004", "U9成品库白件入库列表", 2000, 10, null, "02:15");
 
         upsertU9ListDataset("u9c_issue_bf003", "U9生产领料行(BF003黑件出库)", """
                 {
@@ -205,8 +202,7 @@ public class ContractScrollInitializer implements CommandLineRunner {
                     {"Field": "Wh.Code", "Operator": "eq", "Value": "BF003"}
                   ]
                 }
-                """, "ds_u9c_issue_bf003", "U9客供库黑件出库行", 2000, 10,
-                "{\"filtersAppendMonths\": {\"Field\": \"IssueDoc.DocNo\", \"Prefix\": \"LL-\", \"SinceYM\": \"{{sinceYM}}\"}}", "02:20");
+                """, "ds_u9c_issue_bf003", "U9客供库黑件出库行", 2000, 10, null, "02:20");
 
         upsertU9ListDataset("u9c_soline_galv", "U9镀锌销售订单行(1104*)", """
                 {
@@ -305,6 +301,50 @@ public class ContractScrollInitializer implements CommandLineRunner {
                   ]
                 }
                 """, ContractScrollService.WHQOH_DATASET, "U9仓库实时现存量", 2000, 5, null, "interval:30");
+
+        // 清理 4 张 U9 仓库流水小表遗留的脆弱单号前缀增量过滤（避免漏拉 WG-/2026AF/GC- 等手工补单），改为按仓库全量替换
+        clearLegacyPrefixFilter("ds_u9c_misc_rcv_l");
+        clearLegacyPrefixFilter("ds_u9c_ship_l");
+        clearLegacyPrefixFilter("ds_u9c_complete_bf004");
+        clearLegacyPrefixFilter("ds_u9c_issue_bf003");
+        // 将早期按 UTC 折算写成 18:xx 的每日调度时间迁移为北京时间 02:xx（SyncService 已固定按 Asia/Shanghai 解析）
+        migrateLegacyUtcNightSchedules();
+    }
+
+    private void clearLegacyPrefixFilter(String dsCode) {
+        syncConfigRepo.findById(dsCode).ifPresent(sc -> {
+            String inc = sc.getIncrementalFilter();
+            if (inc != null && inc.contains("filtersAppendMonths")) {
+                sc.setIncrementalFilter(null);
+                if (sc.getPageSize() == null || sc.getPageSize() < 2000) sc.setPageSize(2000);
+                sc.setUpdatedAt(Instant.now());
+                syncConfigRepo.save(sc);
+                log.info("Cleared brittle prefix incremental_filter on {} (switched to warehouse full-replace)", dsCode);
+            }
+        });
+    }
+
+    private void migrateLegacyUtcNightSchedules() {
+        for (SyncConfig sc : syncConfigRepo.findAll()) {
+            if (!"daily".equals(sc.getScheduleType())) continue;
+            String st = sc.getScheduleTime();
+            if (st != null && st.startsWith("18:")) {
+                String bjTime = "02:" + st.substring(3);
+                sc.setScheduleTime(bjTime);
+                sc.setNextScheduleRun(null);
+                sc.setUpdatedAt(Instant.now());
+                syncConfigRepo.save(sc);
+                log.info("Migrated legacy UTC schedule_time {} -> Beijing {} on {}", st, bjTime, sc.getDatasetCode());
+            } else if (st != null && st.startsWith("02:") && sc.getNextScheduleRun() != null) {
+                int bjHour = sc.getNextScheduleRun().atZone(java.time.ZoneId.of("Asia/Shanghai")).getHour();
+                if (bjHour != 2) {
+                    sc.setNextScheduleRun(null);
+                    sc.setUpdatedAt(Instant.now());
+                    syncConfigRepo.save(sc);
+                    log.info("Reset next_schedule_run to Beijing time for {}", sc.getDatasetCode());
+                }
+            }
+        }
     }
 
     private void ensureEndpointIfMissing(String epCode, String epName, String bodyTpl,

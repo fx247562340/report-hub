@@ -141,11 +141,12 @@ public class SyncService {
         return buildStatusMap(cfg);
     }
 
-    /** 下次应执行时间；manual 返回 null */
+    private static final java.time.ZoneId SCHEDULE_ZONE = java.time.ZoneId.of("Asia/Shanghai");
+
+    /** 下次应执行时间（统一按北京时间 Asia/Shanghai 解析 daily/weekly 时间，不依赖宿主/容器时区）；manual 返回 null */
     public Instant computeNextRun(SyncConfig cfg) {
         if (cfg.getScheduleType() == null || "manual".equals(cfg.getScheduleType())) return null;
-        java.time.ZoneId zone = java.time.ZoneId.systemDefault();
-        java.time.ZonedDateTime now = java.time.ZonedDateTime.now(zone);
+        java.time.ZonedDateTime now = java.time.ZonedDateTime.now(SCHEDULE_ZONE);
         switch (cfg.getScheduleType()) {
             case "interval": {
                 int min = cfg.getScheduleIntervalMin() == null || cfg.getScheduleIntervalMin() <= 0
@@ -155,7 +156,7 @@ public class SyncService {
             }
             case "daily": {
                 java.time.LocalTime time = parseTime(cfg.getScheduleTime());
-                java.time.ZonedDateTime t = now.toLocalDate().atTime(time).atZone(zone);
+                java.time.ZonedDateTime t = now.toLocalDate().atTime(time).atZone(SCHEDULE_ZONE);
                 if (!t.isAfter(now)) t = t.plusDays(1);
                 return t.toInstant();
             }
@@ -163,7 +164,7 @@ public class SyncService {
                 java.time.LocalTime time = parseTime(cfg.getScheduleTime());
                 int wd = cfg.getScheduleWeekday() == null ? 1 : cfg.getScheduleWeekday(); // 1=Mon
                 java.time.DayOfWeek target = java.time.DayOfWeek.of(((wd - 1) % 7) + 1);
-                java.time.ZonedDateTime t = now.toLocalDate().atTime(time).atZone(zone);
+                java.time.ZonedDateTime t = now.toLocalDate().atTime(time).atZone(SCHEDULE_ZONE);
                 while (t.getDayOfWeek() != target || !t.isAfter(now)) {
                     t = t.plusDays(1);
                 }
@@ -752,8 +753,9 @@ public class SyncService {
      * 当配置 filtersAppendMonths 且跨月时，按月拆分为多个独立单月请求（U9 Filters 多条件为 AND，合并到同一请求会查出 0 行）。
      */
     List<ApiEndpointDef> expandIncrementalEndpoints(ApiEndpointDef ep, String specJson, String sinceDate) {
-        return expandIncrementalEndpoints(ep, specJson, sinceDate,
-                new java.text.SimpleDateFormat("yyyyMM").format(new java.util.Date()));
+        String nowYm = java.time.ZonedDateTime.now(SCHEDULE_ZONE)
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMM"));
+        return expandIncrementalEndpoints(ep, specJson, sinceDate, nowYm);
     }
 
     List<ApiEndpointDef> expandIncrementalEndpoints(ApiEndpointDef ep, String specJson, String sinceDate, String nowYm) {

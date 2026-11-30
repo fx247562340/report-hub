@@ -200,4 +200,17 @@ class AiAgentCoreTest {
         assertEquals("user", plainMsgs.get(1).get("role"));
         assertTrue(String.valueOf(plainMsgs.get(1).get("content")).contains("工具1"));
     }
+
+    @Test
+    void syncScheduleAlwaysUsesBeijingTimeRegardlessOfJvmTimezone() {
+        var svc = new com.reporthub.service.SyncService(null, null, null, null, null, null, null, new ObjectMapper(), null, null, null);
+        var cfg = new com.reporthub.domain.SyncConfig();
+        cfg.setScheduleType("daily");
+        cfg.setScheduleTime("02:15");
+        var next = svc.computeNextRun(cfg);
+        assertNotNull(next);
+        var bj = next.atZone(java.time.ZoneId.of("Asia/Shanghai"));
+        assertEquals(2, bj.getHour());
+        assertEquals(15, bj.getMinute());
+    }
 }
