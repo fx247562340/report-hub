@@ -979,11 +979,16 @@ public class ContractScrollService {
                         .add(new ArLineSlice(target, totalMoney, paidMoney));
             }
 
+            boolean arApproved = isApprovedArDocStatus(strAt(n, "ARBillHead.DocStatus"));
             if (ym.compareTo(BASELINE_MONTH) < 0) {
-                target.preOctArAccrued += totalMoney;
+                if (arApproved) {
+                    target.preOctArAccrued += totalMoney;
+                }
             } else if (monthSet.contains(ym)) {
                 MonthBucket mb = target.bucket(ym);
-                mb.arAccrued += totalMoney;
+                if (arApproved) {
+                    mb.arAccrued += totalMoney;
+                }
                 String invNum = strAt(n, "InvoiceNum");
                 if (!invNum.isBlank()) {
                     mb.invAmt += totalMoney;
@@ -1322,7 +1327,7 @@ public class ContractScrollService {
         return cands.get(0);
     }
 
-    // ---------- 投影与全部 42 列公式计算 ----------
+    // ---------- 投影与全部 45 列公式计算 ----------
 
     private Map<String, Object> projectRow(WorkingRow r, String targetMonth, List<String> months) {
         double prevBlackIn = 0.0, prevBlackOut = 0.0, prevWhiteIn = 0.0, prevWhiteShip = 0.0;
@@ -1347,7 +1352,13 @@ public class ContractScrollService {
         double openBlackOutCum = r.openBlackOutCum + prevBlackOut;
         double openWhiteInCum = r.openWhiteInCum + prevWhiteIn;
 
-        // K–S 期初数据
+        // 已立应收（仅统计已核准/已审核应收单，按 BusinessDate 归属月份，2026-10 期初基线沿用 max(openInvoice, preOctArAccrued)）
+        double baseArAccrued = Math.max(r.openInvoice, r.preOctArAccrued);
+        double openArAmt = round2(baseArAccrued + prevArAccrued);
+        double curArAmt = round2(cur.arAccrued);
+        double endArCum = round2(baseArAccrued + prevArAccrued + cur.arAccrued);
+
+        // 期初数据（10列）
         double colK = round4(r.openBlackStock + prevBlackIn - prevBlackOut);
         double colL = round4(r.openWhiteStock + prevWhiteIn - prevWhiteShip);
         double colM = round4(r.openWhiteShipCum + prevWhiteShip);
@@ -1358,7 +1369,7 @@ public class ContractScrollService {
         double colR = round2(colO - colP);
         double colS = calcDebt(r.unitPrice, colL, colN, colP, r.rowKind);
 
-        // T–AA 当月经营数据（100% 上游实际）
+        // 当月经营数据（9列，100% 上游实际）
         double colT = round4(cur.blackIn);
         double colU = round4(cur.blackOut);
         double colV = round4(colT - colU);
@@ -1368,7 +1379,7 @@ public class ContractScrollService {
         double colZ = round2(cur.invAmt);
         double colAA = round2(cur.payAmt);
 
-        // AB–AO 期末数据
+        // 期末数据（15列）
         double colAB = round4(openBlackInCum + colT);
         double colAC = round4(openBlackOutCum + colU);
         double colAD = round4(colAB - colAC);
@@ -1380,10 +1391,8 @@ public class ContractScrollService {
         double colAJ = round2(colO + colZ);
         double colAK = round2(colP + colAA);
 
-        // AL 已发货未做应收单的金额 / AM 已发货未开票金额（按系统实际应收与发票数据）
-        double baseArAccrued = Math.max(r.openInvoice, r.preOctArAccrued);
-        double endArAccrued = baseArAccrued + prevArAccrued + cur.arAccrued;
-        double colAL = (colAI > 0.01) ? round2(Math.max(0.0, colAI - endArAccrued)) : 0.0;
+        // 已发货未做应收单的金额 / 已发货未开票金额（按系统实际已核准应收与发票数据）
+        double colAL = (colAI > 0.01) ? round2(Math.max(0.0, colAI - endArCum)) : 0.0;
         double colAM = (colAI > 0.01) ? round2(Math.max(0.0, colAI - colAJ)) : 0.0;
         double colAN = round2(colAJ - colAK);
         double colAO = calcDebt(r.unitPrice, colAF, colAI, colAK, r.rowKind);
@@ -1406,6 +1415,7 @@ public class ContractScrollService {
         out.put("open_white_stock", colL);
         out.put("open_white_ship", colM);
         out.put("open_ship_contract_amt", colN);
+        out.put("open_ar_amt", openArAmt);
         out.put("open_inv_amt", colO);
         out.put("open_pay_amt", colP);
         out.put("open_uninv_amt", colQ);
@@ -1418,6 +1428,7 @@ public class ContractScrollService {
         out.put("cur_white_in", colW);
         out.put("cur_white_ship", colX);
         out.put("cur_white_net", colY);
+        out.put("cur_ar_amt", curArAmt);
         out.put("cur_inv_amt", colZ);
         out.put("cur_pay_amt", colAA);
 
@@ -1429,6 +1440,7 @@ public class ContractScrollService {
         out.put("end_white_stock_amt", colAG);
         out.put("end_white_ship_cum", colAH);
         out.put("end_ship_contract_amt", colAI);
+        out.put("end_ar_cum", endArCum);
         out.put("end_inv_cum", colAJ);
         out.put("end_pay_cum", colAK);
         out.put("end_ship_no_ar_amt", colAL);
@@ -1473,9 +1485,9 @@ public class ContractScrollService {
         };
         String[] moneyKeys = {
                 "est_amount", "settle_amount",
-                "open_ship_contract_amt", "open_inv_amt", "open_pay_amt", "open_uninv_amt", "open_inv_unpaid_amt", "open_total_debt",
-                "cur_inv_amt", "cur_pay_amt",
-                "end_white_stock_amt", "end_ship_contract_amt", "end_inv_cum", "end_pay_cum",
+                "open_ship_contract_amt", "open_ar_amt", "open_inv_amt", "open_pay_amt", "open_uninv_amt", "open_inv_unpaid_amt", "open_total_debt",
+                "cur_ar_amt", "cur_inv_amt", "cur_pay_amt",
+                "end_white_stock_amt", "end_ship_contract_amt", "end_ar_cum", "end_inv_cum", "end_pay_cum",
                 "end_ship_no_ar_amt", "end_ship_uninv_amt", "end_inv_unpaid_amt", "end_total_debt"
         };
         for (String k : tonKeys) {
@@ -1852,9 +1864,9 @@ public class ContractScrollService {
         String ml = formatMonthLabel(month);
         return List.of(
                 Map.of("section", "base", "label", "合同档案", "colSpan", 10),
-                Map.of("section", "open", "label", "期初数据", "colSpan", 9),
-                Map.of("section", "cur",  "label", ml + "经营数据", "colSpan", 8),
-                Map.of("section", "end",  "label", "截至" + ml + "期末数据", "colSpan", 14),
+                Map.of("section", "open", "label", "期初数据", "colSpan", 10),
+                Map.of("section", "cur",  "label", ml + "经营数据", "colSpan", 9),
+                Map.of("section", "end",  "label", "截至" + ml + "期末数据", "colSpan", 15),
                 Map.of("section", "tail", "label", "备注", "colSpan", 1)
         );
     }
@@ -1881,28 +1893,30 @@ public class ContractScrollService {
         cols.add(col("est_amount",      "预计合同金额",   "", "base", "money",  false, false, 15));
         cols.add(col("settle_amount",   "结算金额",       "", "base", "money",  false, false, 14));
 
-        // K–S 期初数据（9列）
+        // 期初数据（10列）
         cols.add(col("open_black_stock",       "黑件库存",         gOpen, "open", "ton",   false, false, 12));
         cols.add(col("open_white_stock",       "白件库存",         gOpen, "open", "ton",   false, false, 12));
         cols.add(col("open_white_ship",        "白件累计发货",     gOpen, "open", "ton",   false, false, 13));
         cols.add(col("open_ship_contract_amt", "累计发货计算合同额", gOpen, "open", "money", false, false, 16));
+        cols.add(col("open_ar_amt",            "已立应收",         gOpen, "open", "money", false, false, 15));
         cols.add(col("open_inv_amt",           "开票金额",         gOpen, "open", "money", false, false, 15));
         cols.add(col("open_pay_amt",           "回款金额",         gOpen, "open", "money", false, false, 15));
         cols.add(col("open_uninv_amt",         "剩余未开票金额",   gOpen, "open", "money", false, false, 15));
         cols.add(col("open_inv_unpaid_amt",    "开票未回款金额",   gOpen, "open", "money", false, false, 15));
         cols.add(col("open_total_debt",        "计算总欠款金额",   gOpen, "open", "money", false, false, 15));
 
-        // T–AA 当月经营数据（8列）
+        // 当月经营数据（9列）
         cols.add(col("cur_black_in",   "黑件来料",     gCur, "cur", "ton",   false, false, 12));
         cols.add(col("cur_black_out",  "黑件出库",     gCur, "cur", "ton",   false, false, 12));
         cols.add(col("cur_black_net",  "黑件线上暂存", gCur, "cur", "ton",   false, false, 13));
         cols.add(col("cur_white_in",   "白件入库",     gCur, "cur", "ton",   false, false, 12));
         cols.add(col("cur_white_ship", "白件发货",     gCur, "cur", "ton",   false, false, 12));
         cols.add(col("cur_white_net",  "白件线上暂存", gCur, "cur", "ton",   false, false, 13));
+        cols.add(col("cur_ar_amt",     "已立应收",     gCur, "cur", "money", false, false, 15));
         cols.add(col("cur_inv_amt",    "开票金额",     gCur, "cur", "money", false, false, 15));
         cols.add(col("cur_pay_amt",    "回款金额",     gCur, "cur", "money", false, false, 15));
 
-        // AB–AO 期末数据（14列）
+        // 期末数据（15列）
         cols.add(col("end_black_in_cum",      "黑件累计来料",         gEnd, "end", "ton",   false, false, 13));
         cols.add(col("end_black_out_cum",     "黑件累计出库",         gEnd, "end", "ton",   false, false, 13));
         cols.add(col("end_black_stock",       "黑件库存",             gEnd, "end", "ton",   false, false, 12));
@@ -1911,6 +1925,7 @@ public class ContractScrollService {
         cols.add(col("end_white_stock_amt",   "白件库存计算合同额",   gEnd, "end", "money", false, false, 16));
         cols.add(col("end_white_ship_cum",    "白件累计发货",         gEnd, "end", "ton",   false, false, 13));
         cols.add(col("end_ship_contract_amt", "白件累计发货计算合同额", gEnd, "end", "money", false, false, 18));
+        cols.add(col("end_ar_cum",            "累计已立应收",         gEnd, "end", "money", false, false, 15));
         cols.add(col("end_inv_cum",           "累计开票金额",         gEnd, "end", "money", false, false, 15));
         cols.add(col("end_pay_cum",           "累计回款金额",         gEnd, "end", "money", false, false, 15));
         cols.add(col("end_ship_no_ar_amt",    "已发货未做应收单的金额", gEnd, "end", "money", false, false, 18));
@@ -1918,7 +1933,7 @@ public class ContractScrollService {
         cols.add(col("end_inv_unpaid_amt",    "开票未回款金额",       gEnd, "end", "money", false, false, 15));
         cols.add(col("end_total_debt",        "总欠款金额",           gEnd, "end", "money", false, false, 15));
 
-        // AP 备注
+        // 备注
         cols.add(col("remark", "备注", "", "tail", "text", false, false, 22));
         return cols;
     }
@@ -1939,6 +1954,19 @@ public class ContractScrollService {
     }
 
     // ---------- 字符串/日期/数值辅助方法 ----------
+
+    /** 仅统计已核准 / 已审核的应收单（兼容 U9C 中文枚举、数值 2 与英文 Approved） */
+    static boolean isApprovedArDocStatus(String docStatus) {
+        if (docStatus == null) return false;
+        String s = docStatus.trim();
+        if (s.isEmpty()) return false;
+        return "已核准".equals(s)
+                || "已审核".equals(s)
+                || "核准".equals(s)
+                || "审核".equals(s)
+                || "2".equals(s)
+                || "approved".equalsIgnoreCase(s);
+    }
 
     public static String extractTargetMonth(Map<String, Object> filters) {
         if (filters != null) {

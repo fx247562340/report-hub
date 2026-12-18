@@ -115,7 +115,7 @@ export default function About() {
             <div className="k">筛选链接分享</div>
             <div>滚动报表的月份、合同号、客户筛选会自动同步到浏览器地址栏，刷新页面条件不丢失，复制链接发给同事可直接打开同一视图。</div>
             <div className="k">宽表浏览模式</div>
-            <div>查看 42 列滚动报表时，可点击左侧边栏底部「收起」将菜单缩为图标栏，最大化横向表格可视区域。</div>
+            <div>查看 45 列滚动报表时，可点击左侧边栏底部「收起」将菜单缩为图标栏，最大化横向表格可视区域。</div>
             <div className="k">快捷搜索跳转</div>
             <div>在任意页面按 <span className="mono">⌘K</span>（Windows 按 <span className="mono">Ctrl+K</span>）唤起搜索面板，用方向键和回车直达目标报表。</div>
             <div className="k">账号与密码</div>

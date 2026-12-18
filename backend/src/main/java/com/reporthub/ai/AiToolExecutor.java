@@ -94,7 +94,7 @@ public class AiToolExecutor {
         scrollProps.put("productKeyword", prop("string", "可选，产品名称关键词（如“钢结构”“支架”）"));
         scrollProps.put("onlyNegativeStock", prop("boolean", "是否仅筛选出现黑件或白件负库存的异常合同"));
         scrollProps.put("onlyDebt", prop("boolean", "是否仅筛选期末总欠款大于0的合同"));
-        scrollProps.put("sortBy", propEnum("排序指标", List.of("end_total_debt", "cur_white_ship", "cur_inv_amt", "cur_pay_amt", "end_black_stock", "end_white_stock")));
+        scrollProps.put("sortBy", propEnum("排序指标", List.of("end_total_debt", "cur_white_ship", "cur_ar_amt", "cur_inv_amt", "cur_pay_amt", "end_black_stock", "end_white_stock")));
         scrollProps.put("limit", prop("integer", "返回明细条数上限，默认 12，最大 20"));
         tools.add(fn(
                 "query_contract_scroll",
@@ -300,12 +300,14 @@ public class AiToolExecutor {
         }
 
         // Java 端精确计算筛选后合计（禁止大模型自己求和）
-        double sumWhiteShip = 0, sumWhiteIn = 0, sumBlackIn = 0, sumInv = 0, sumPay = 0;
+        double sumWhiteShip = 0, sumWhiteIn = 0, sumBlackIn = 0, sumCurAr = 0, sumEndAr = 0, sumInv = 0, sumPay = 0;
         double sumEndDebt = 0, sumInvUnpaid = 0, sumShipUninv = 0, sumBlackStock = 0, sumWhiteStock = 0;
         for (Map<String, Object> r : filtered) {
             sumBlackIn += num(r.get("cur_black_in"));
             sumWhiteIn += num(r.get("cur_white_in"));
             sumWhiteShip += num(r.get("cur_white_ship"));
+            sumCurAr += num(r.get("cur_ar_amt"));
+            sumEndAr += num(r.get("end_ar_cum"));
             sumInv += num(r.get("cur_inv_amt"));
             sumPay += num(r.get("cur_pay_amt"));
             sumEndDebt += num(r.get("end_total_debt"));
@@ -334,6 +336,9 @@ public class AiToolExecutor {
             slim.put("cur_white_ship_ton", round2(num(r.get("cur_white_ship"))));
             slim.put("end_black_stock_ton", round2(num(r.get("end_black_stock"))));
             slim.put("end_white_stock_ton", round2(num(r.get("end_white_stock"))));
+            slim.put("open_ar_amt_yuan", round2(num(r.get("open_ar_amt"))));
+            slim.put("cur_ar_amt_yuan", round2(num(r.get("cur_ar_amt"))));
+            slim.put("end_ar_cum_yuan", round2(num(r.get("end_ar_cum"))));
             slim.put("cur_inv_amt_yuan", round2(num(r.get("cur_inv_amt"))));
             slim.put("cur_pay_amt_yuan", round2(num(r.get("cur_pay_amt"))));
             slim.put("end_inv_unpaid_yuan", round2(num(r.get("end_inv_unpaid_amt"))));
@@ -347,6 +352,8 @@ public class AiToolExecutor {
         summary.put("cur_black_in_ton", round2(sumBlackIn));
         summary.put("cur_white_in_ton", round2(sumWhiteIn));
         summary.put("cur_white_ship_ton", round2(sumWhiteShip));
+        summary.put("cur_ar_amt_yuan", round2(sumCurAr));
+        summary.put("end_ar_cum_yuan", round2(sumEndAr));
         summary.put("cur_inv_amt_yuan", round2(sumInv));
         summary.put("cur_pay_amt_yuan", round2(sumPay));
         summary.put("end_total_debt_yuan", round2(sumEndDebt));
