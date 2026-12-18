@@ -87,3 +87,7 @@ npm install && npm run dev       # http://127.0.0.1:15173（代理到 18080）
 ## 关联取数
 
 `dual_list` 双侧列表 · `child_batch` 批量 IN · `child_lookup` 逐条单查
+
+## 迭代记录与待办
+
+近期需求实现详情、口径说明与待办事项见 **[TODO.md](TODO.md)**。
